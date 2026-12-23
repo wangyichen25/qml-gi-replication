@@ -1,0 +1,9 @@
+numpy
+pandas
+scipy
+scikit-learn
+torch
+torchvision
+Pillow
+pennylane  # only for scripts/qlayer.py simulator validation
+kagglehub  # only for downloading the WCE dataset

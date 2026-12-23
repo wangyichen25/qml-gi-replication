@@ -1,0 +1,139 @@
+"""Generate results/summary_tables.md from the result JSONs."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+R = Path(__file__).resolve().parent.parent / "results"
+OUT = R / "summary_tables.md"
+
+L = []
+
+
+def add(s=""):
+    L.append(s)
+
+
+def pct(x, sd=None):
+    return f"{x*100:.2f}" + (f" ± {sd*100:.2f}" if sd is not None else "")
+
+
+ilpd = json.load(open(R / "ilpd_results.json"))
+ilpd_ph = json.load(open(R / "ilpd_posthoc.json"))
+
+add("# Result tables — GI QML re-evaluation")
+add()
+add("## ILPD / QML-Liver (Donaire 2026) — paper claim: 84% acc, AUC 0.91")
+add()
+add("### Arms by protocol (mean ± SD over 5 seeds / 25 CV folds)")
+add()
+add("| protocol | arm | acc | AUC | F1 | sens | spec |")
+add("|---|---|---|---|---|---|---|")
+proto_names = {"A_official": "A verbatim split (leaky, thr .45)",
+               "B_fixed": "B leak-fixed (thr .45)",
+               "C_clean_cv": "C clean 5x5-fold CV (thr .5)"}
+for pk, pname in proto_names.items():
+    p = ilpd[pk]
+    for arm, a in p["arms"].items():
+        ms = a.get("mean_sd") or a.get("fold_mean_sd")
+        add(f"| {pname} | {arm} | {pct(*ms['acc'])} | {pct(*ms['auc'])} | "
+            f"{pct(*ms['f1'])} | {pct(*ms['sens'])} | {pct(*ms['spec'])} |")
+add()
+add("### Hybrid minus comparator, paired tests")
+add()
+add("| protocol | comparator | ΔAUC (DeLong 95% CI) | p | Δacc (boot 95% CI) | p |")
+add("|---|---|---|---|---|---|")
+for pk, pname in proto_names.items():
+    for arm, c in ilpd[pk]["hybrid_vs"].items():
+        d, b = c["delong"], c["acc_boot"]
+        add(f"| {pname} | {arm} | {d['delta']:+.3f} [{d['ci_lo']:+.3f},"
+            f"{d['ci_hi']:+.3f}] | {d['p']:.3g} | {b['delta']*100:+.1f} "
+            f"[{b['ci_lo']*100:+.1f},{b['ci_hi']*100:+.1f}] | {b['p_boot']:.3g} |")
+add()
+add("### Surrogate fits to the trained 2-qubit layer (per seed)")
+add()
+add("| seed | order-1 (mean-field, 5 feats) min R² | max err | order-2 (9 feats) min R² | Δacc after swap |")
+add("|---|---|---|---|---|")
+for row in ilpd_ph["surrogate"]:
+    o1, o2 = row["meanfield_order1"], row["trig_order2"]
+    add(f"| {row['seed']} | {min(o1['r2_test']):.6f} | {o1['max_abs_err']:.1e} "
+        f"| {min(o2['r2_test']):.6f} | {o1['acc_delta_vs_analytic']:+.4f} |")
+add()
+add("### Finite shots (inference-time, verbatim-split models, n=146)")
+add()
+add("| shots/expectation | acc | AUC |")
+add("|---|---|---|")
+for s, v in ilpd_ph["shots"].items():
+    add(f"| {s} | {pct(v['acc_mean'], v['acc_sd'])} | "
+        f"{v['auc_mean']:.3f} ± {v['auc_sd']:.3f} |")
+add()
+add("### Test-set resolution (binomial, p≈0.95 regime)")
+add()
+add("| claimed Δacc | Δ in test-set SE units (n=146) | n_test for 80% power |")
+add("|---|---|---|")
+for k, v in ilpd_ph["budget"].items():
+    add(f"| {float(k.split('_')[1])*100:.0f} pp | {v['delta_in_se_units']:.2f} "
+        f"| {v['n_test_for_80pct_power']:,} |")
+
+add()
+add("## WCE / FQDN (Marzoug 2025) — paper claim: 95.42% (quantum) vs 94.67% (classical)")
+add()
+add("### Arms (test n=800, 5 seeds unless noted)")
+add()
+add("| arm | trainable params | test acc |")
+add("|---|---|---|")
+wce_main = json.load(open(R / "wce_results_L1.json"))
+wce_b = json.load(open(R / "wce_results_L1bounded.json"))
+wce_pi = json.load(open(R / "wce_results_L1boundedPi.json"))
+wce_pi2 = json.load(open(R / "wce_results_L2boundedPi.json"))
+rows = [
+    ("FQDN as stated (RX(2πx'), unbounded)", wce_main["arms"]["fqdn"]),
+    ("FQDN + tanh bound (unstated fix)", wce_b["arms"]["fqdn_bounded"]),
+    ("FQDN + tanh + π scale (most favorable)", wce_pi["arms"]["fqdn_bounded"]),
+    ("FQDN + tanh + π scale, L=2 (3 seeds)", wce_pi2["arms"]["fqdn_bounded"]),
+    ("identity head (no quantum)", wce_main["arms"]["identity"]),
+    ("tanh head", wce_main["arms"]["tanh"]),
+    ("random-cos head (RFF)", wce_main["arms"]["cos"]),
+    ("classical fusion 2560-d (their baseline)", wce_main["arms"]["fusion2560"]),
+]
+for name, a in rows:
+    params = a["per_seed"][0]["n_trainable"]
+    add(f"| {name} | {params:,} | {pct(a['test_acc_mean'], a['test_acc_sd'])} |")
+add()
+add("### Best quantum variant (tanh+π) minus identity head, paired per seed")
+add()
+add("| seed | Δacc | bootstrap 95% CI | boot p | McNemar p |")
+add("|---|---|---|---|---|")
+c = wce_pi["fqdn_vs"]["identity_bounded"]
+for i, (b, m) in enumerate(zip(c["per_seed_boot"], c["per_seed_mcnemar"])):
+    add(f"| {i} | {b['delta']*100:+.2f} pp | [{b['ci_lo']*100:+.2f},"
+        f"{b['ci_hi']*100:+.2f}] | {b['p_boot']:.3f} | {m['p']:.3f} |")
+add()
+wce_ph = json.load(open(R / "wce_posthoc_fqdn_bounded_L1.json"))
+add("### Surrogate fits to the trained 4-qubit layers (order-4 trig, 81 feats/output)")
+add()
+add("| seed | min R² | max err | Δacc after swapping both layers |")
+add("|---|---|---|---|")
+for row in wce_ph["surrogate"]:
+    o = row["order4"]
+    add(f"| {row['seed']} | {o['min_r2']:.6f} | {o['max_abs_err']:.1e} | "
+        f"{o['acc_delta']:+.4f} |")
+add()
+add("### Finite shots (inference-time, tanh-bounded models, n=800)")
+add()
+add("| shots/expectation | acc |")
+add("|---|---|")
+for s, v in wce_ph["shots"].items():
+    add(f"| {s} | {pct(v['acc_mean'], v['acc_sd'])} |")
+add()
+add("### Test-set resolution (n=800, p≈0.95 regime)")
+add()
+add("| claimed Δacc | Δ in test-set SE units | n_test for 80% power |")
+add("|---|---|---|")
+for k, v in wce_ph["budget"].items():
+    add(f"| {float(k.split('_')[1])*100:.2f} pp | {v['delta_in_se_units']:.2f} "
+        f"| {v['n_test_for_80pct_power']:,} |")
+add()
+
+OUT.write_text("\n".join(L) + "\n")
+print("wrote", OUT, f"({len(L)} lines)")
