@@ -16,11 +16,12 @@ loss, cross-entropy). Only the 4-d head differs:
               -> Linear(2560->1024) ReLU -> Linear(1024->4)  (~2.6M params;
               the paper's exact head is not stated, 2.77M trainable)
 
-Unstated-in-paper choices (flagged, not guessed silently):
+Reconstruction choices:
   * number of VQC layers L: not stated -> default 1, sensitivity run with 2
   * FCN after fusion: not stated -> Linear(8->4)
   * split assignment: not stated -> stratified 800/500/200 per class, seed 0
-    (or the dataset's own split folders if present)
+    (or the dataset's own split folders if present). Use run_endoscopy.sh
+    for the corrected analysis, which removes duplicate images before fitting.
 """
 from __future__ import annotations
 
@@ -120,8 +121,8 @@ class BranchHead(nn.Module):
         h = self.proj(x)
         if self.bound:
             # the paper states RX(2*pi*x') on x' = Wx+b with no bounding;
-            # unbounded angles do not train (wrap-around). This variant
-            # adds tanh before encoding — an UNSTATED but necessary fix.
+            # different real values can encode the same angle. This variant
+            # adds tanh before encoding as a sensitivity analysis.
             h = torch.tanh(h)
         return h
 

@@ -15,8 +15,10 @@ def add(s=""):
 
 
 def pct(x, sd=None):
-    return f"{x*100:.2f}" + (f" ± {sd*100:.2f}" if sd is not None else "")
+    return f"{x*100:.3f}" + (f" ± {sd*100:.3f}" if sd is not None else "")
 
+
+def auc(x,sd):return f"{x:.3f} ± {sd:.3f}"
 
 ilpd = json.load(open(R / "ilpd_results.json"))
 ilpd_ph = json.load(open(R / "ilpd_posthoc.json"))
@@ -36,19 +38,27 @@ for pk, pname in proto_names.items():
     p = ilpd[pk]
     for arm, a in p["arms"].items():
         ms = a.get("mean_sd") or a.get("fold_mean_sd")
-        add(f"| {pname} | {arm} | {pct(*ms['acc'])} | {pct(*ms['auc'])} | "
+        add(f"| {pname} | {arm} | {pct(*ms['acc'])} | {auc(*ms['auc'])} | "
             f"{pct(*ms['f1'])} | {pct(*ms['sens'])} | {pct(*ms['spec'])} |")
 add()
 add("### Hybrid minus comparator, paired tests")
 add()
-add("| protocol | comparator | ΔAUC (DeLong 95% CI) | p | Δacc (boot 95% CI) | p |")
+add("| protocol | comparator | ΔAUC (95% CI) | p | Δacc (boot 95% CI) | p |")
 add("|---|---|---|---|---|---|")
 for pk, pname in proto_names.items():
     for arm, c in ilpd[pk]["hybrid_vs"].items():
+        if pk == "C_clean_cv":
+            d, b = c["auc_boot"], c["acc_boot"]
+            add(f"| {pname} | {arm} | {d['delta']:+.4f} [{d['ci_lo']:+.4f},"
+                f"{d['ci_hi']:+.4f}] | — | {b['delta']*100:+.1f} "
+                f"[{b['ci_lo']*100:+.1f},{b['ci_hi']*100:+.1f}] | — |")
+            continue
         d, b = c["delong"], c["acc_boot"]
         add(f"| {pname} | {arm} | {d['delta']:+.3f} [{d['ci_lo']:+.3f},"
             f"{d['ci_hi']:+.3f}] | {d['p']:.3g} | {b['delta']*100:+.1f} "
             f"[{b['ci_lo']*100:+.1f},{b['ci_hi']*100:+.1f}] | {b['p_boot']:.3g} |")
+add()
+add("Protocol C uses 10,000 paired stratified record bootstrap draws, keeping five repeats together. Intervals condition on fitted predictions. No protocol C P values.")
 add()
 add("### Surrogate fits to the trained 2-qubit layer (per seed)")
 add()
@@ -76,40 +86,30 @@ for k, v in ilpd_ph["budget"].items():
         f"| {v['n_test_for_80pct_power']:,} |")
 
 add()
-add("## WCE / FQDN (Marzoug 2025) — paper claim: 95.42% (quantum) vs 94.67% (classical)")
+D = R / "deduplicated"
+a = json.loads((D/"comparisons.json").read_text())
+add("## Endoscopic images (Marzoug 2025), after deduplication")
 add()
-add("### Arms (test n=800, 5 seeds unless noted)")
+add("Training 2,900, validation 1,573, test 800. Values are percentages across five runs. The matched comparison uses the single-layer rescaled model.")
 add()
-add("| arm | trainable params | test acc |")
+add("| Model | Trainable parameters | Accuracy, mean ± SD |")
 add("|---|---|---|")
-wce_main = json.load(open(R / "wce_results_L1.json"))
-wce_b = json.load(open(R / "wce_results_L1bounded.json"))
-wce_pi = json.load(open(R / "wce_results_L1boundedPi.json"))
-wce_pi2 = json.load(open(R / "wce_results_L2boundedPi.json"))
-rows = [
-    ("FQDN as stated (RX(2πx'), unbounded)", wce_main["arms"]["fqdn"]),
-    ("FQDN + tanh bound (unstated fix)", wce_b["arms"]["fqdn_bounded"]),
-    ("FQDN + tanh + π scale (most favorable)", wce_pi["arms"]["fqdn_bounded"]),
-    ("FQDN + tanh + π scale, L=2 (3 seeds)", wce_pi2["arms"]["fqdn_bounded"]),
-    ("identity head (no quantum)", wce_main["arms"]["identity"]),
-    ("tanh head", wce_main["arms"]["tanh"]),
-    ("random-cos head (RFF)", wce_main["arms"]["cos"]),
-    ("classical fusion 2560-d (their baseline)", wce_main["arms"]["fusion2560"]),
-]
-for name, a in rows:
-    params = a["per_seed"][0]["n_trainable"]
-    add(f"| {name} | {params:,} | {pct(a['test_acc_mean'], a['test_acc_sd'])} |")
+for tag in ["original","bounded","scaled","depth2","matched","unbounded","tanh","fixed","standard"]:
+    r=a[tag]
+    add(f"| {tag} | {r['parameters']:,} | {pct(r['mean'],r['sd'])} |")
 add()
-add("### Best quantum variant (tanh+π) minus identity head, paired per seed")
+add("### Single-layer rescaled circuit (tanh+π) minus matched bounded projection without circuit")
 add()
 add("| seed | Δacc | bootstrap 95% CI | boot p | McNemar p |")
 add("|---|---|---|---|---|")
-c = wce_pi["fqdn_vs"]["identity_bounded"]
-for i, (b, m) in enumerate(zip(c["per_seed_boot"], c["per_seed_mcnemar"])):
-    add(f"| {i} | {b['delta']*100:+.2f} pp | [{b['ci_lo']*100:+.2f},"
-        f"{b['ci_hi']*100:+.2f}] | {b['p_boot']:.3f} | {m['p']:.3f} |")
+def boot_p(p):return "<0.001" if p < 0.001 else f"{p:.6g}"
+for i,b in enumerate(a["paired"]):
+    add(f"| {i} | {b['delta']*100:+.3f} pp | [{b['ci_lo']*100:+.3f},{b['ci_hi']*100:+.3f}] | {boot_p(b['p_boot'])} | {b['mcnemar']['p']:.6g} |")
 add()
-wce_ph = json.load(open(R / "wce_posthoc_fqdn_bounded_L1.json"))
+b=a['average']
+add(f"Mean paired difference (scaled minus matched), percentage points: {100*b['delta']:.3f} (95% CI {100*b['ci_lo']:.3f} to {100*b['ci_hi']:.3f}).")
+add()
+wce_ph=json.loads((D/'wce_posthoc_fqdn_bounded_L1.json').read_text())
 add("### Surrogate fits to the trained 4-qubit layers (order-4 trig, 81 feats/output)")
 add()
 add("| seed | min R² | max err | Δacc after swapping both layers |")

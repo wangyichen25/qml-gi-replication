@@ -231,7 +231,7 @@ def run_cv_protocol(n_repeats=5, thr=0.5, seed0=100):
     X, y = xy(df)
     out = {"label": "clean_cv", "threshold": thr, "n": len(y), "arms": {}}
     oof_by_arm = {h: [] for h in HEADS}
-    ys = []
+    test_ids = []
     fold_metrics = {h: [] for h in HEADS}
     sk_models = {
         "logreg": lambda: LogisticRegression(max_iter=5000, class_weight="balanced"),
@@ -249,7 +249,7 @@ def run_cv_protocol(n_repeats=5, thr=0.5, seed0=100):
             class_w = smoothed_class_weights(y[tr])
             if rep == 0 and fold == 0:
                 print(f"  CV fold sizes: train={len(tr)} test={len(te)}")
-            ys.append(y[te])
+            test_ids.append(te)
             for head in HEADS:
                 model = build_model(head, seed=seed0 + rep * 5 + fold)
                 model = train_model(model, X_tr_s[:-n_val], y[tr][:-n_val],
@@ -264,39 +264,48 @@ def run_cv_protocol(n_repeats=5, thr=0.5, seed0=100):
                 oof_sk[name].append(prob)
                 fold_sk[name].append(metrics(y[te], prob, thr))
         print(f"  CV repeat {rep + 1}/{n_repeats} done", flush=True)
-    y_pool = np.concatenate(ys)
-    for head in HEADS:
-        pool = np.concatenate(oof_by_arm[head])
-        agg = {k: (float(np.mean([m[k] for m in fold_metrics[head]])),
-                   float(np.std([m[k] for m in fold_metrics[head]])))
-               for k in fold_metrics[head][0]}
-        auc_ci = auc_ci_delong(y_pool, pool)
-        out["arms"][head] = {"fold_mean_sd": agg,
-                             "pooled_auc": {k: float(v) for k, v in auc_ci.items()},
-                             "pooled": metrics(y_pool, pool, thr)}
-        print(f"  [cv] {head:7s} " +
-              " ".join(f"{k}={v[0]:.3f}±{v[1]:.3f}" for k, v in agg.items()))
-    for name in sk_models:
-        pool = np.concatenate(oof_sk[name])
-        agg = {k: (float(np.mean([m[k] for m in fold_sk[name]])),
-                   float(np.std([m[k] for m in fold_sk[name]])))
-               for k in fold_sk[name][0]}
-        auc_ci = auc_ci_delong(y_pool, pool)
-        out["arms"][name] = {"fold_mean_sd": agg,
-                             "pooled_auc": {k: float(v) for k, v in auc_ci.items()},
-                             "pooled": metrics(y_pool, pool, thr)}
-        print(f"  [cv] {name:7s} " +
-              " ".join(f"{k}={v[0]:.3f}±{v[1]:.3f}" for k, v in agg.items()))
+    # Resample unique deduplicated rows within outcome strata. All repeats
+    # and all models share a row weight. Inference is conditional on fits.
+    ids = np.concatenate(test_ids)
+    n = len(y)
+    order = ids.reshape(n_repeats, n).argsort(axis=1)
+    assert np.array_equal(np.take_along_axis(ids.reshape(n_repeats,n), order, 1),
+                          np.tile(np.arange(n), (n_repeats,1)))
+    pos, neg = np.flatnonzero(y == 1), np.flatnonzero(y == 0)
+    rng = np.random.default_rng(20261225)
+    def weights(k):
+        return rng.multinomial(k, np.ones(k)/k, 10000)/k
+    w, v = weights(len(pos)), weights(len(neg))
+    out["bootstrap"] = dict(seed=20261225, draws=10000, repeats=n_repeats,
+                            unit="deduplicated record", stratified=True,
+                            interval="percentile, conditional on fitted predictions")
+    def interval(point, draws):
+        lo, hi = np.quantile(draws, [.025,.975])
+        return dict(delta=float(point), ci_lo=float(lo), ci_hi=float(hi))
     comp = {}
-    hybrid_pool = np.concatenate(oof_by_arm["hybrid"])
-    for name, pool in [(h, np.concatenate(oof_by_arm[h])) for h in HEADS[1:]] + \
-                      [(m, np.concatenate(oof_sk[m])) for m in sk_models]:
-        d = delong_test(y_pool, hybrid_pool, pool)
-        ca = (hybrid_pool > thr).astype(int) == y_pool
-        cb = (pool > thr).astype(int) == y_pool
-        bb = paired_bootstrap_delta(ca, cb)
-        comp[name] = {"delong": {k: float(v) for k, v in d.items()},
-                      "acc_boot": {k: float(v) for k, v in bb.items()}}
+    for name, parts in {**oof_by_arm, **oof_sk}.items():
+        folds = {**fold_metrics, **fold_sk}[name]
+        agg = {k: [float(np.mean([m[k] for m in folds])),
+                   float(np.std([m[k] for m in folds]))] for k in folds[0]}
+        pool = np.concatenate(parts)
+        a = np.take_along_axis(pool.reshape(n_repeats,n), order, axis=1)
+        # Mean concordance over every repeat pair yields the pooled AUC.
+        diff = a[:,pos,None,None] - a[None,None,:,neg]
+        concordance = ((diff > 0) + .5*(diff == 0)).mean(axis=(0,2))
+        acc = ((a > thr) == y).mean(axis=0)
+        auc_draws = ((w @ concordance)*v).sum(axis=1)
+        acc_draws = (len(pos)*(w @ acc[pos]) + len(neg)*(v @ acc[neg]))/n
+        pooled = metrics(y[ids], pool, thr)
+        assert np.isclose(pooled["auc"], concordance.mean())
+        assert np.isclose(pooled["acc"], acc.mean())
+        bounds = interval(pooled["auc"], auc_draws)
+        bounds["auc"] = bounds.pop("delta")
+        out["arms"][name] = dict(fold_mean_sd=agg, pooled_auc=bounds, pooled=pooled)
+        if name == "hybrid":
+            ref, ra, rc = pooled, auc_draws, acc_draws
+        else:
+            comp[name] = dict(auc_boot=interval(ref["auc"]-pooled["auc"], ra-auc_draws),
+                              acc_boot=interval(ref["acc"]-pooled["acc"], rc-acc_draws))
     out["hybrid_vs"] = comp
     return out
 

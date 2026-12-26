@@ -1,103 +1,53 @@
-# Replication analysis of quantum machine learning claims in gastroenterology
+# Quantum Machine Learning Did Not Improve Clinical Prediction in Gastroenterology
 
-Code and result tables for:
+Priya Kumari Maheshwari, Pengze Li, and Yichen Wang
 
-> Wang Y, Maheshwari PK. *Quantum Machine Learning in Gastroenterology: A
-> Critical Appraisal and Replication Analysis of Published Claims of
-> Quantum Advantage.* (Submitted.)
+This repository contains the two public-data reanalyses for the manuscript. It includes model code, results and selected model weights. The institutional pancreatic cancer study is outside the scope of this repository.
 
-We re-evaluate the two published GI quantum-ML claims whose data are
-public, with matched classical comparators, paired statistics, exact
-classical surrogates of the trained quantum layers, and finite
-measurement-shot analysis. Public data only; no patient-level
-institutional data are used or included.
+[Results and paired intervals](results/summary_tables.md) · [Data sources](data/README.md)
 
-## Target studies
+## Liver disease
 
-1. **ILPD / QML-Liver** — Donaire LM, et al. *Eng Appl Artif Intell*.
-   2026;164:113240. doi:10.1016/j.engappai.2025.113240.
-   Claim: 84% accuracy / AUC 0.91 with a 2-qubit quantum layer on the UCI
-   Indian Liver Patient Dataset (n=583).
-2. **WCE / FQDN** — Marzoug N, et al. *BioMedInformatics*. 2025;5(3):51.
-   doi:10.3390/biomedinformatics5030051.
-   Claim: 95.42% (quantum) vs 94.67% (classical fusion) on an 800-image
-   test set of the curated colon dataset (6,000 images, 4 classes).
+We reconstructed the test set in [Donaire et al.](https://doi.org/10.1016/j.engappai.2025.113240). Of 146 test records, 100 appeared in training. Protocol A reproduces the published split. Protocol B corrects the indexing error while retaining the test set. Protocol C removes duplicate records and uses five repeats of stratified five-fold cross-validation on 570 records.
 
-## Headline findings
+In protocol C the pooled out-of-fold AUCs were 0.698 for the quantum model, 0.724 without the circuit and 0.752 for logistic regression. Paired 95% intervals use 10,000 bootstrap draws stratified by outcome. We resampled each record with all five predictions together (seed 20261225). Intervals condition on the fitted models and fold assignments. These results supersede the earlier analysis treating predictions from repeated cross-validation as independent. Protocol C has no hypothesis tests. Protocols A and B retain paired DeLong comparisons on fixed records.
 
-- **ILPD:** the official split has a one-line indexing bug that leaves
-  100 of 146 test records verbatim in the training set (verified
-  bit-exactly against the authors' released arrays). Fixing the line
-  collapses accuracy from ~0.77–0.84 to ~0.56. On clean repeated CV the
-  quantum layer significantly *lowers* AUC, and logistic regression beats
-  the hybrid. The trained 2-qubit layer is exactly a 5-term-per-output
-  trigonometric map (R² = 1.000000; swapping it in changes nothing).
-- **WCE:** the architecture as stated (RX(2π·x′) on unbounded
-  projections) does not train (stays at chance). The identical network
-  with the quantum layers deleted reproduces the published quantum number
-  (95.4%), and the paper's own classical baseline, trained with equal
-  care, exceeds it (96.7%). The trained 4-qubit layers are exactly
-  81-term trigonometric linear models.
-- Claimed deltas (≤1 point) are below the statistical resolution of the
-  test sets used (certification needs ~7,000–13,000 test cases).
+## Endoscopic image classification
 
-Full numbers: [`results/summary_tables.md`](results/summary_tables.md).
+We reconstructed the model described by [Marzoug et al.](https://doi.org/10.3390/biomedinformatics5030051) using the public dataset partitions. Of 800 test files, 31 matched training files and 413 matched validation files byte for byte, with 8 in both groups. These counts describe the distributed dataset. The paper does not identify its individual image assignments.
 
-## Layout
+We grouped records sharing identical file contents, decoded RGB pixels with matching dimensions, or both frozen feature vectors. Within each group we kept one image, prioritizing test, validation and then training in sorted file order. The 5,273 retained images comprise 2,900 training, 1,573 validation and the same 800 test images. Shared patients and visually similar images could remain. The test images had already been examined during the initial reconstruction.
 
-```
-scripts/
-  qlayer.py                exact torch statevector simulation of both
-                           papers' circuit families; validated against
-                           PennyLane default.qubit (<5e-7)
-  surrogate.py             trigonometric-polynomial classical surrogates
-                           of shallow angle-encoded circuits
-  stats_utils.py           paired bootstrap, McNemar, DeLong, shot budgets
-  ilpd_data.py             ILPD load + bit-exact replication of the
-                           official split (incl. its leakage bug) +
-                           leakage counter
-  ilpd_experiment.py       protocols A (verbatim split) / B (leak-fixed) /
-                           C (clean repeated CV); matched arms + baselines
-  ilpd_posthoc.py          surrogate fits + finite-shot analysis
-  wce_extract_features.py  frozen MobileNetV2+EfficientNetB0 features
-  wce_experiment.py        FQDN variants vs matched heads on cached features
-  wce_posthoc.py           surrogate fits + finite-shot analysis
-  make_tables.py           regenerate results/summary_tables.md
-results/                   JSON result tables, summary_tables.md, and
-                           trained model weights (.pt) for all seeds
-data/                      not distributed — see data/README.md
-```
+[Corrected outputs](results/deduplicated/) use five fits per model, seeds 0 through 4. The one-layer rescaled circuit averaged 92.7% accuracy, compared with 95.3% for the same bounded projections without a circuit and 96.0% for the retrained conventional classifier. A second layer yielded 94.0% accuracy. The mean paired difference for the single-layer rescaled model versus the matched network was −2.625 percentage points (95% CI −3.625 to −1.625). The comparison uses a percentile interval from 10,000 draws of images with all five runs kept together (seed 20261226). The estimates are conditional on training and assume independent images.
 
-## Reproduce
+| Result identifier | Model |
+|---|---|
+| original | Single-layer circuit with angles 2πx |
+| bounded | Single-layer circuit with angles 2π tanh(x) |
+| scaled | Single-layer circuit with angles π tanh(x) |
+| depth2 | Two-layer sensitivity analysis with angles π tanh(x) |
+| matched | Bounded projections without the circuit |
+| unbounded | Unbounded projections without the circuit |
+| tanh | Trainable hyperbolic tangent layer |
+| fixed | Fixed random cosine features |
+| standard | Conventional fusion classifier |
 
-Requires Python ≥3.10. `pip install -r requirements.txt`.
+The original split outputs in the root of `results/` are retained to document the initial analysis. The matched comparison on that split uses `identity_bounded` in `wce_results_L1boundedPi.json`. The `identity` arm in `wce_results_L1.json` uses unbounded projections. Use `results/deduplicated/` for all corrected image analyses.
+
+## Reproduction
+
+Use Python 3.10 or later and install the packages in `requirements.txt`. Follow [the data instructions](data/README.md) before running the following commands from the repository root. Keep the downloaded images available at the paths used during feature extraction. Model initialization, image decoding and floating-point arithmetic can vary across software versions.
 
 ```bash
-# 1. Fetch data (see data/README.md for details)
-# 2. Validate the quantum simulator against PennyLane
 python scripts/qlayer.py
-# 3. ILPD: replicate the official split and count leakage
 python scripts/ilpd_data.py
-#    ... and confirm the rebuilt split matches the authors' released
-#    arrays bit-exactly (prints BIT-EXACT MATCH)
 python scripts/verify_official_split.py
-# 4. ILPD: all protocols and arms (~15 min CPU)
 python scripts/ilpd_experiment.py
 python scripts/ilpd_posthoc.py
-# 5. WCE: cache frozen-backbone features, then run all arms
-python scripts/wce_extract_features.py <kaggle_dataset_root> data/wce/features.npz
-python scripts/wce_experiment.py data/wce/features.npz
-python scripts/wce_posthoc.py
-# 6. Rebuild the summary tables
-python scripts/make_tables.py
+python scripts/wce_extract_features.py <dataset_root> data/wce/features.npz
+bash scripts/run_endoscopy.sh
 ```
 
-All quantum circuits are simulated exactly (noise-free statevector),
-matching the evaluation regime of the original papers; finite-shot
-results are produced by the posthoc scripts.
+The last command groups duplicates, retrains the classifiers on fixed pretrained features, evaluates paired differences, checks trigonometric approximations and finite measurements on the scaled model, and rebuilds the tables. The five saved scaled-model checkpoints allow independent checks of the endoscopy calculations. To regenerate the summary from the posted outputs alone, run `python scripts/make_tables.py`.
 
-## License
-
-Code: MIT (see LICENSE). The datasets and the original studies' released
-artifacts belong to their respective owners and are not redistributed
-here.
+Code is available under the MIT license. The source images, clinical datasets and third-party models remain subject to their own terms.

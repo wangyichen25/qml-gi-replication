@@ -41,7 +41,10 @@ def main():
     ap.add_argument("--kind", default="fqdn",
                     help="fqdn or fqdn_bounded (model files to load)")
     ap.add_argument("--enc-scale", type=float, default=2 * np.pi)
+    ap.add_argument("--deduplicated", action="store_true")
     args = ap.parse_args()
+    global RESULTS
+    if args.deduplicated: RESULTS = RESULTS / "deduplicated"
     wce_experiment.N_VQC_LAYERS = args.layers
     wce_experiment.ENC_SCALE = args.enc_scale
 

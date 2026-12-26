@@ -28,17 +28,17 @@ bit-exactly against the authors' released `preprocessed_dataset.npz`:
 git clone --depth 1 https://github.com/LauraMDonaire/QML-Liver data/qml_liver_official
 ```
 
-## 3. WCE curated colon dataset (6,000 images, 4 classes)
+## 3. Curated endoscopic image dataset (6,000 images, 4 classes)
 
 Kaggle dataset `francismon/curated-colon-dataset-for-deep-learning`
 (assembled from Kvasir and ETIS-Larib; ships with the fixed
-3,200/2,000/800 train/validation/test split used by the paper and by us):
+3,200/2,000/800 train/validation/test split used in our initial analysis. The paper did not disclose individual file assignments):
 
 ```bash
 python -c "import kagglehub; print(kagglehub.dataset_download('francismon/curated-colon-dataset-for-deep-learning'))"
 ```
 
-Then cache the frozen-backbone features:
+Create the output folder with `mkdir -p data/wce`. Then cache the frozen-backbone features:
 
 ```bash
 python scripts/wce_extract_features.py <printed_dataset_root> data/wce/features.npz

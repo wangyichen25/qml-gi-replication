@@ -7,11 +7,7 @@ identity; eval transform = resize 256, center crop 224, ImageNet norm.
 Both the paper's quantum model and every comparator head share these exact
 features, so any performance difference is attributable to the head alone.
 Features are extracted once with the deterministic eval transform (no
-augmentation): all heads are trained on identical inputs. This is the
-matched-comparator design, not a replication of the paper's augmentation
-schedule (the paper augments backbone inputs during training; with frozen
-backbones the effect is secondary and it would not change the head-vs-head
-comparison, which is the question under test).
+augmentation): all heads are trained on identical inputs. The original paper describes image augmentation. Its effect on the comparison was not evaluated here.
 
 Usage: python wce_extract_features.py <dataset_root> <out_npz>
 The dataset root should contain train/val/test (or similar) class folders.
